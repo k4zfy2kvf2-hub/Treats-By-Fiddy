@@ -807,3 +807,33 @@ footer small {
     gap: 5px;
   }
 }
+
+/* TREATS BY FIDDY PREMIUM FRONT COVER */
+.hero {
+  width: 100%;
+  max-width: 520px;
+  aspect-ratio: 9 / 16;
+  min-height: 0;
+  margin: 24px auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  background-image: url("https://raw.githubusercontent.com/k4zfy2kvf2-hub/Treats-By-Fiddy/main/cover.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow: 0 18px 45px rgba(0,0,0,.22);
+}
+
+.hero > * {
+  display: none !important;
+}
+
+@media (max-width: 600px) {
+  .hero {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto 22px;
+    border-radius: 0 0 22px 22px;
+  }
+}
