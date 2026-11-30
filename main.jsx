@@ -1,5 +1,4 @@
 
-
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "./supabase";
@@ -21,17 +20,25 @@ const fallback = [
   {id:"m11",name:"Sausage",category:"Sides",price:1000,available:true}
 ];
 
-const money = n => "₦" + Number(n || 0).toLocaleString("en-NG");
+const money = n =>
+  "₦" + Number(n || 0).toLocaleString("en-NG");
 
 const statuses = [
-  "Pending",
-  "Confirmed",
-  "Preparing",
-  "Ready",
-  "Out for delivery",
-  "Completed",
-  "Cancelled"
+  {value:"pending",label:"Pending"},
+  {value:"confirmed",label:"Confirmed"},
+  {value:"preparing",label:"Preparing"},
+  {value:"ready",label:"Ready"},
+  {value:"out for delivery",label:"Out for delivery"},
+  {value:"completed",label:"Completed"},
+  {value:"cancelled",label:"Cancelled"}
 ];
+
+const statusLabel = value => {
+  const found = statuses.find(
+    x => x.value === String(value || "pending").toLowerCase()
+  );
+  return found ? found.label : value || "Pending";
+};
 
 function App() {
   const [menu,setMenu] = useState(fallback);
@@ -59,27 +66,30 @@ function App() {
   const [orders,setOrders] = useState([]);
   const [ordersLoading,setOrdersLoading] = useState(false);
 
+  const [chatOpen,setChatOpen] = useState(false);
   const [conversations,setConversations] = useState([]);
   const [activeConversation,setActiveConversation] = useState(null);
   const [chatMessages,setChatMessages] = useState([]);
   const [chatText,setChatText] = useState("");
   const [chatMessage,setChatMessage] = useState("");
   const [chatBusy,setChatBusy] = useState(false);
+  const [chatLoading,setChatLoading] = useState(false);
 
-  const isAdmin = session?.user?.app_metadata?.role === "admin";
+  const isAdmin =
+    session?.user?.app_metadata?.role === "admin";
 
   useEffect(() => {
-    supabase.auth.getSession().then(({data}) => {
-      setSession(data.session);
+    supabase.auth.getSession().then(({data,error}) => {
+      if (error) console.error(error);
+      setSession(data?.session || null);
       setAuthReady(true);
     });
 
-    const {data:{subscription}} = supabase.auth.onAuthStateChange(
-      (_event,newSession) => {
+    const {data:{subscription}} =
+      supabase.auth.onAuthStateChange((_event,newSession) => {
         setSession(newSession);
         setAuthReady(true);
-      }
-    );
+      });
 
     return () => subscription.unsubscribe();
   }, []);
@@ -113,6 +123,43 @@ function App() {
     loadConversations();
   }, [session?.user?.id,isAdmin]);
 
+  useEffect(() => {
+    if (activeConversation?.id) {
+      loadChatMessages(activeConversation.id);
+    } else {
+      setChatMessages([]);
+    }
+  }, [activeConversation?.id]);
+
+  const items = useMemo(
+    () => menu.filter(x =>
+      (category === "All" || x.category === category) &&
+      x.name.toLowerCase().includes(search.toLowerCase())
+    ),
+    [menu,category,search]
+  );
+
+  const cartItems = menu
+    .filter(x => cart[x.id])
+    .map(x => ({...x,qty:cart[x.id]}));
+
+  const subtotal = cartItems.reduce(
+    (sum,x) => sum + x.price * x.qty,
+    0
+  );
+
+  const add = (id,delta) => {
+    setCart(old => {
+      const next = {...old};
+      const quantity = (next[id] || 0) + delta;
+
+      if (quantity <= 0) delete next[id];
+      else next[id] = quantity;
+
+      return next;
+    });
+  };
+
   async function registerOrLogin(e) {
     e.preventDefault();
     setAuthBusy(true);
@@ -131,7 +178,9 @@ function App() {
         if (error) throw error;
 
         if (!data.session) {
-          setAuthMessage("Account created. Check your email to confirm your account, then sign in.");
+          setAuthMessage(
+            "Account created. Please check your email if confirmation is required, then sign in."
+          );
         } else {
           setAuthMessage("Your account has been created successfully.");
         }
@@ -155,6 +204,7 @@ function App() {
     await supabase.auth.signOut();
     setCart({});
     setMessage("");
+    setChatOpen(false);
     setAuthMessage("You have signed out.");
   }
 
@@ -209,6 +259,7 @@ function App() {
 
       if (error) {
         console.error("Conversations:",error);
+        setChatMessage("Could not load conversations: " + error.message);
         return;
       }
 
@@ -223,6 +274,7 @@ function App() {
 
       if (error) {
         console.error("Conversation:",error);
+        setChatMessage("Could not load chat: " + error.message);
         return;
       }
 
@@ -231,6 +283,8 @@ function App() {
   }
 
   async function loadChatMessages(conversationId) {
+    setChatLoading(true);
+
     const {data,error} = await supabase
       .from("chat_messages")
       .select("*")
@@ -239,21 +293,22 @@ function App() {
 
     if (error) {
       setChatMessage("Could not load messages: " + error.message);
-      return;
+    } else {
+      setChatMessages(data || []);
     }
 
-    setChatMessages(data || []);
+    setChatLoading(false);
   }
 
   async function openConversation(conversation) {
     setActiveConversation(conversation);
-    await loadChatMessages(conversation.id);
+    setChatMessage("");
   }
 
   async function sendChatMessage(e) {
     e.preventDefault();
 
-    if (!chatText.trim() || !session) return;
+    if (!session || !chatText.trim()) return;
 
     setChatBusy(true);
     setChatMessage("");
@@ -279,7 +334,7 @@ function App() {
       }
 
       if (!conversation) {
-        throw new Error("Select a customer conversation first.");
+        throw new Error("Please select a customer conversation.");
       }
 
       const {error} = await supabase
@@ -302,33 +357,6 @@ function App() {
 
     setChatBusy(false);
   }
-
-  const items = useMemo(
-    () => menu.filter(x =>
-      (category === "All" || x.category === category) &&
-      x.name.toLowerCase().includes(search.toLowerCase())
-    ),
-    [menu,category,search]
-  );
-
-  const cartItems = menu
-    .filter(x => cart[x.id])
-    .map(x => ({...x,qty:cart[x.id]}));
-
-  const subtotal = cartItems.reduce(
-    (s,x) => s + x.price * x.qty,
-    0
-  );
-
-  const add = (id,delta) => {
-    setCart(old => {
-      const next = {...old};
-      const n = (next[id] || 0) + delta;
-      if (n <= 0) delete next[id];
-      else next[id] = n;
-      return next;
-    });
-  };
 
   async function checkout() {
     if (!session) {
@@ -370,19 +398,19 @@ function App() {
     };
 
     try {
-      const {data,error} = await supabase
+      const {error} = await supabase
         .from("orders")
-        .insert(order)
-        .select()
-        .single();
+        .insert(order);
 
       if (error) throw error;
 
       setCart({});
       setNotes("");
-      setMessage("Your order has been placed successfully! Your order status is Pending.");
-      await loadOrders();
+      setMessage(
+        "Your order has been placed successfully! Your order status is Pending."
+      );
 
+      await loadOrders();
     } catch (err) {
       console.error("Order save error:",err);
       setMessage("We couldn't place your order: " + err.message);
@@ -399,7 +427,12 @@ function App() {
           <div className="brand">TREATS BY FIDDY</div>
           <div className="tag">WHOLESOME TASTE</div>
         </div>
-        <a className="whatsapp" href={`https://wa.me/${phone}`} target="_blank" rel="noreferrer">
+        <a
+          className="whatsapp"
+          href={`https://wa.me/${phone}`}
+          target="_blank"
+          rel="noreferrer"
+        >
           WhatsApp us
         </a>
       </header>
@@ -414,291 +447,295 @@ function App() {
       {!authReady ? (
         <main><p>Loading your account...</p></main>
       ) : (
-        <>
-          <main>
-            <section className="checkout">
-              <div className="sectionhead">
-                <div>
-                  <span className="eyebrow">YOUR ACCOUNT</span>
-                  <h2>{session ? "Welcome!" : authMode === "signup" ? "Create account" : "Customer login"}</h2>
-                </div>
-                {session && (
-                  <button onClick={logout}>Sign out</button>
-                )}
+        <main>
+          <section className="checkout">
+            <div className="sectionhead">
+              <div>
+                <span className="eyebrow">YOUR ACCOUNT</span>
+                <h2>{session ? "Welcome!" : authMode === "signup" ? "Create account" : "Customer login"}</h2>
               </div>
 
-              {session ? (
-                <div>
-                  <p>Signed in as <b>{session.user.email}</b></p>
-                  {isAdmin ? (
-                    <p><b>Shop administrator account</b></p>
-                  ) : (
-                    <p>You can now place orders and chat with our shop.</p>
-                  )}
-                </div>
-              ) : (
-                <form className="fields" onSubmit={registerOrLogin}>
-                  {authMode === "signup" && (
-                    <label>
-                      Your name
-                      <input value={name} onChange={e => setName(e.target.value)} placeholder="Full name" required/>
-                    </label>
-                  )}
-
-                  <label>
-                    Email address
-                    <input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="Your email" required/>
-                  </label>
-
-                  <label>
-                    Password
-                    <input type="password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="At least 6 characters" minLength="6" required/>
-                  </label>
-
-                  <button className="place" disabled={authBusy}>
-                    {authBusy ? "Please wait..." : authMode === "signup" ? "Create account" : "Sign in"}
-                  </button>
-
-                  <button type="button" onClick={() => {
-                    setAuthMode(authMode === "login" ? "signup" : "login");
-                    setAuthMessage("");
-                  }}>
-                    {authMode === "login" ? "New customer? Create an account" : "Already registered? Sign in"}
-                  </button>
-                </form>
+              {session && (
+                <button onClick={logout}>Sign out</button>
               )}
-
-              {authMessage && <p className="message">{authMessage}</p>}
-            </section>
-
-            <div id="menu">
-              <div className="sectionhead">
-                <div>
-                  <span className="eyebrow">OUR MENU</span>
-                  <h2>Choose your treats</h2>
-                </div>
-                <span className="count">
-                  {cartItems.reduce((s,x) => s + x.qty,0)} in cart
-                </span>
-              </div>
-
-              <input
-                className="search"
-                placeholder="Search the menu..."
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-              />
-
-              <nav className="filters">
-                {["All",...new Set(menu.map(x => x.category))].map(c => (
-                  <button
-                    className={category === c ? "active" : ""}
-                    onClick={() => setCategory(c)}
-                    key={c}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </nav>
-
-              <div className="products">
-                {items.map(x => (
-                  <article className="product" key={x.id}>
-                    <div className="foodicon">
-                      {x.category.toLowerCase().includes("waffle") ? "🧇" :
-                       x.category === "Sides" ? "🍗" : "🥞"}
-                    </div>
-                    <div className="productinfo">
-                      <span className="category">{x.category}</span>
-                      <h3>{x.name}</h3>
-                      <strong>{money(x.price)}</strong>
-                    </div>
-                    <div className="quantity">
-                      {cart[x.id] ? (
-                        <>
-                          <button onClick={() => add(x.id,-1)}>−</button>
-                          <b>{cart[x.id]}</b>
-                          <button onClick={() => add(x.id,1)}>+</button>
-                        </>
-                      ) : (
-                        <button className="add" onClick={() => add(x.id,1)}>+</button>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
             </div>
 
-            <section className="checkout">
-              <div className="sectionhead">
-                <div>
-                  <span className="eyebrow">YOUR ORDER</span>
-                  <h2>Checkout</h2>
-                </div>
-                <strong className="total">{money(subtotal)}</strong>
+            {session ? (
+              <div>
+                <p>Signed in as <b>{session.user.email}</b></p>
+                {isAdmin ? (
+                  <p><b>Shop administrator account</b></p>
+                ) : (
+                  <p>You can now place orders and chat with our shop.</p>
+                )}
               </div>
-
-              {cartItems.length === 0 ? (
-                <p className="muted">Your cart is empty. Add something delicious above.</p>
-              ) : (
-                cartItems.map(x => (
-                  <div className="cartline" key={x.id}>
-                    <span>{x.qty} × {x.name}</span>
-                    <b>{money(x.qty * x.price)}</b>
-                  </div>
-                ))
-              )}
-
-              {!session && <p>Please sign in or create an account before checkout.</p>}
-
-              <div className="fields">
-                <label>
-                  Your name
-                  <input value={name} onChange={e => setName(e.target.value)} placeholder="Full name"/>
-                </label>
-
-                <label>
-                  Phone number
-                  <input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="Your phone number" inputMode="tel"/>
-                </label>
-
-                <label>
-                  Order type
-                  <select value={type} onChange={e => setType(e.target.value)}>
-                    <option>Pickup</option>
-                    <option>Delivery</option>
-                  </select>
-                </label>
-
-                {type === "Delivery" && (
+            ) : (
+              <form className="fields" onSubmit={registerOrLogin}>
+                {authMode === "signup" && (
                   <label>
-                    Delivery address
-                    <textarea value={address} onChange={e => setAddress(e.target.value)} placeholder="Enter your delivery location"/>
+                    Your name
+                    <input
+                      value={name}
+                      onChange={e => setName(e.target.value)}
+                      placeholder="Full name"
+                      required
+                    />
                   </label>
                 )}
 
                 <label>
-                  Payment method
-                  <select value={payment} onChange={e => setPayment(e.target.value)}>
-                    <option>Cash</option>
-                    <option>Bank transfer</option>
-                  </select>
+                  Email address
+                  <input
+                    type="email"
+                    value={authEmail}
+                    onChange={e => setAuthEmail(e.target.value)}
+                    placeholder="Your email"
+                    required
+                  />
                 </label>
 
                 <label>
-                  Order notes (optional)
-                  <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Any special instructions?"/>
+                  Password
+                  <input
+                    type="password"
+                    value={authPassword}
+                    onChange={e => setAuthPassword(e.target.value)}
+                    placeholder="At least 6 characters"
+                    minLength="6"
+                    required
+                  />
                 </label>
+
+                <button className="place" disabled={authBusy}>
+                  {authBusy ? "Please wait..." : authMode === "signup" ? "Create account" : "Sign in"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(authMode === "login" ? "signup" : "login");
+                    setAuthMessage("");
+                  }}
+                >
+                  {authMode === "login"
+                    ? "New customer? Create an account"
+                    : "Already registered? Sign in"}
+                </button>
+              </form>
+            )}
+
+            {authMessage && <p className="message">{authMessage}</p>}
+          </section>
+
+          <div id="menu">
+            <div className="sectionhead">
+              <div>
+                <span className="eyebrow">OUR MENU</span>
+                <h2>Choose your treats</h2>
+              </div>
+              <span className="count">
+                {cartItems.reduce((s,x) => s + x.qty,0)} in cart
+              </span>
+            </div>
+
+            <input
+              className="search"
+              placeholder="Search the menu..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
+
+            <nav className="filters">
+              {["All",...new Set(menu.map(x => x.category))].map(c => (
+                <button
+                  className={category === c ? "active" : ""}
+                  onClick={() => setCategory(c)}
+                  key={c}
+                >
+                  {c}
+                </button>
+              ))}
+            </nav>
+
+            <div className="products">
+              {items.map(x => (
+                <article className="product" key={x.id}>
+                  <div className="foodicon">
+                    {x.category.toLowerCase().includes("waffle") ? "🧇" :
+                     x.category === "Sides" ? "🍗" : "🥞"}
+                  </div>
+
+                  <div className="productinfo">
+                    <span className="category">{x.category}</span>
+                    <h3>{x.name}</h3>
+                    <strong>{money(x.price)}</strong>
+                  </div>
+
+                  <div className="quantity">
+                    {cart[x.id] ? (
+                      <>
+                        <button onClick={() => add(x.id,-1)}>−</button>
+                        <b>{cart[x.id]}</b>
+                        <button onClick={() => add(x.id,1)}>+</button>
+                      </>
+                    ) : (
+                      <button className="add" onClick={() => add(x.id,1)}>+</button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          <section className="checkout">
+            <div className="sectionhead">
+              <div>
+                <span className="eyebrow">YOUR ORDER</span>
+                <h2>Checkout</h2>
+              </div>
+              <strong className="total">{money(subtotal)}</strong>
+            </div>
+
+            {cartItems.length === 0 ? (
+              <p className="muted">Your cart is empty. Add something delicious above.</p>
+            ) : (
+              cartItems.map(x => (
+                <div className="cartline" key={x.id}>
+                  <span>{x.qty} × {x.name}</span>
+                  <b>{money(x.qty * x.price)}</b>
+                </div>
+              ))
+            )}
+
+            {!session && (
+              <p>Please sign in or create an account before checkout.</p>
+            )}
+
+            <div className="fields">
+              <label>
+                Your name
+                <input
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  placeholder="Full name"
+                />
+              </label>
+
+              <label>
+                Phone number
+                <input
+                  value={customerPhone}
+                  onChange={e => setCustomerPhone(e.target.value)}
+                  placeholder="Your phone number"
+                  inputMode="tel"
+                />
+              </label>
+
+              <label>
+                Order type
+                <select value={type} onChange={e => setType(e.target.value)}>
+                  <option>Pickup</option>
+                  <option>Delivery</option>
+                </select>
+              </label>
+
+              {type === "Delivery" && (
+                <label>
+                  Delivery address
+                  <textarea
+                    value={address}
+                    onChange={e => setAddress(e.target.value)}
+                    placeholder="Enter your delivery location"
+                  />
+                </label>
+              )}
+
+              <label>
+                Payment method
+                <select value={payment} onChange={e => setPayment(e.target.value)}>
+                  <option>Cash</option>
+                  <option>Bank transfer</option>
+                </select>
+              </label>
+
+              <label>
+                Order notes (optional)
+                <textarea
+                  value={notes}
+                  onChange={e => setNotes(e.target.value)}
+                  placeholder="Any special instructions?"
+                />
+              </label>
+            </div>
+
+            <p className="fineprint">
+              Delivery fee will be confirmed by the shop based on your location.
+              Bank transfer details will be provided when your order is confirmed.
+            </p>
+
+            <button
+              className="place"
+              disabled={busy || !cartItems.length || !session}
+              onClick={checkout}
+            >
+              {busy ? "Submitting..." : "Place order"}
+            </button>
+
+            {message && <p className="message">{message}</p>}
+          </section>
+
+          {session && (
+            <section className="checkout">
+              <div className="sectionhead">
+                <div>
+                  <span className="eyebrow">
+                    {isAdmin ? "SHOP MANAGEMENT" : "YOUR ACCOUNT"}
+                  </span>
+                  <h2>{isAdmin ? "All customer orders" : "My orders"}</h2>
+                </div>
+                <button onClick={loadOrders}>Refresh</button>
               </div>
 
-              <p className="fineprint">
-                Delivery fee will be confirmed by the shop based on your location.
-                Bank transfer details will be provided when your order is confirmed.
-              </p>
-
-              <button className="place" disabled={busy || !cartItems.length || !session} onClick={checkout}>
-                {busy ? "Submitting..." : "Place order"}
-              </button>
-
-              {message && <p className="message">{message}</p>}
-            </section>
-
-            {session && (
-              <section className="checkout">
-                <div className="sectionhead">
-                  <div>
-                    <span className="eyebrow">{isAdmin ? "SHOP MANAGEMENT" : "YOUR ACCOUNT"}</span>
-                    <h2>{isAdmin ? "All customer orders" : "My orders"}</h2>
-                  </div>
-                  <button onClick={loadOrders}>Refresh</button>
-                </div>
-
-                {ordersLoading ? <p>Loading orders...</p> :
-                 orders.length === 0 ? <p>No orders yet.</p> :
-                 orders.map(order => (
+              {ordersLoading ? (
+                <p>Loading orders...</p>
+              ) : orders.length === 0 ? (
+                <p>No orders yet.</p>
+              ) : (
+                orders.map(order => (
                   <article className="product" key={order.id}>
                     <div className="productinfo">
                       <span className="category">Order #{order.id}</span>
                       <h3>{order.customer_name}</h3>
                       <p>{order.customer_phone} · {order.order_type}</p>
+
                       {order.delivery_address && <p>{order.delivery_address}</p>}
+
                       <strong>{money(order.total)}</strong>
-                      <p>Status: <b>{order.status || "Pending"}</b></p>
-                      <p>{(order.items || order.order_items || []).map(x =>
-                        `${x.quantity || x.qty || 1} × ${x.name}`
-                      ).join(", ")}</p>
+                      <p>Status: <b>{statusLabel(order.status)}</b></p>
+
+                      <p>
+                        {(order.items || order.order_items || []).map(x =>
+                          `${x.quantity || x.qty || 1} × ${x.name}`
+                        ).join(", ")}
+                      </p>
                     </div>
 
                     {isAdmin && (
                       <select
-                        value={order.status || "Pending"}
+                        value={String(order.status || "pending").toLowerCase()}
                         onChange={e => updateOrderStatus(order.id,e.target.value)}
                       >
-                        {statuses.map(s => <option key={s}>{s}</option>)}
+                        {statuses.map(s => (
+                          <option key={s.value} value={s.value}>{s.label}</option>
+                        ))}
                       </select>
                     )}
                   </article>
-                ))}
-              </section>
-            )}
-
-            {session && (
-              <section className="checkout">
-                <div className="sectionhead">
-                  <div>
-                    <span className="eyebrow">CUSTOMER SUPPORT</span>
-                    <h2>{isAdmin ? "Customer conversations" : "Chat with Treats By Fiddy"}</h2>
-                  </div>
-                  <button onClick={loadConversations}>Refresh</button>
-                </div>
-
-                {isAdmin && (
-                  <div>
-                    {conversations.length === 0 ? <p>No customer conversations yet.</p> :
-                      conversations.map(c => (
-                        <button
-                          key={c.id}
-                          onClick={() => openConversation(c)}
-                          style={{display:"block",width:"100%",margin:"8px 0",padding:"12px",textAlign:"left"}}
-                        >
-                          {c.customer_name} · {c.customer_phone || "No phone"}
-                        </button>
-                      ))
-                    }
-                  </div>
-                )}
-
-                {!isAdmin && !activeConversation && (
-                  <p>Send us a message below to start a conversation with the shop.</p>
-                )}
-
-                {activeConversation && (
-                  <div style={{padding:"12px",maxHeight:"300px",overflowY:"auto"}}>
-                    {chatMessages.map(m => (
-                      <div key={m.id} style={{padding:"8px",margin:"6px 0",borderRadius:"8px",background:m.sender_role === "admin" ? "#fff0b3" : "#eeeeee"}}>
-                        <b>{m.sender_role === "admin" ? "Treats By Fiddy" : "You"}</b>
-                        <p>{m.message}</p>
-                        <small>{new Date(m.created_at).toLocaleString()}</small>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <form onSubmit={sendChatMessage} className="fields">
-                  <label>
-                    Message
-                    <textarea value={chatText} onChange={e => setChatText(e.target.value)} placeholder="Type your message..." required/>
-                  </label>
-                  <button className="place" disabled={chatBusy || !chatText.trim()}>
-                    {chatBusy ? "Sending..." : "Send message"}
-                  </button>
-                </form>
-
-                {chatMessage && <p className="message">{chatMessage}</p>}
-              </section>
-            )}
-          </main>
-        </>
+                ))
+              )}
+            </section>
+          )}
+        </main>
       )}
 
       <footer>
@@ -707,6 +744,164 @@ function App() {
         <a href={`tel:+${phone}`}>Call +234 704 461 8052</a>
         <small>© {new Date().getFullYear()} Treats By Fiddy</small>
       </footer>
+
+      {/* FLOATING CHAT BUTTON */}
+      <button
+        type="button"
+        className="floating-chat"
+        onClick={() => setChatOpen(!chatOpen)}
+        aria-label="Chat with Treats By Fiddy"
+      >
+        {chatOpen ? "✕ Close chat" : "💬 Chat with us"}
+      </button>
+
+      {/* CHAT WINDOW */}
+      {chatOpen && (
+        <section
+          className="chat-window"
+          aria-label="Treats By Fiddy chat"
+        >
+          <div className="chat-header">
+            <div>
+              <strong>TREATS BY FIDDY</strong>
+              <small>
+                {isAdmin ? "Shop inbox" : "Customer support"}
+              </small>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setChatOpen(false)}
+              aria-label="Close chat"
+            >
+              ✕
+            </button>
+          </div>
+
+          {!session ? (
+            <div className="chat-login">
+              <div style={{fontSize:"32px"}}>💬</div>
+              <h3>Let's talk!</h3>
+              <p>
+                Please sign in or create a customer account to chat with
+                Treats By Fiddy.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setChatOpen(false);
+                  window.scrollTo({top:0,behavior:"smooth"});
+                }}
+              >
+                Sign in or register
+              </button>
+            </div>
+          ) : (
+            <>
+              {isAdmin && (
+                <div className="chat-inbox">
+                  <strong>Customer conversations</strong>
+                  <button
+                    type="button"
+                    onClick={loadConversations}
+                  >
+                    Refresh inbox
+                  </button>
+
+                  {conversations.length === 0 ? (
+                    <p>No messages from customers yet.</p>
+                  ) : (
+                    conversations.map(c => (
+                      <button
+                        type="button"
+                        key={c.id}
+                        className={
+                          activeConversation?.id === c.id
+                            ? "conversation active-conversation"
+                            : "conversation"
+                        }
+                        onClick={() => openConversation(c)}
+                      >
+                        <b>{c.customer_name}</b>
+                        <small>{c.customer_phone || "Customer"}</small>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {!isAdmin && (
+                <div className="chat-welcome">
+                  <strong>Welcome to Treats By Fiddy! 👋</strong>
+                  <p>
+                    Have a question about our menu or your order?
+                    Send us a message here.
+                  </p>
+                </div>
+              )}
+
+              <div className="chat-messages">
+                {!activeConversation ? (
+                  <p className="chat-empty">
+                    {isAdmin
+                      ? "Choose a customer conversation above to reply."
+                      : "Send your first message to start chatting with us."}
+                  </p>
+                ) : chatLoading ? (
+                  <p>Loading messages...</p>
+                ) : chatMessages.length === 0 ? (
+                  <p className="chat-empty">No messages yet. Say hello!</p>
+                ) : (
+                  chatMessages.map(m => (
+                    <div
+                      key={m.id}
+                      className={
+                        m.sender_role === "admin"
+                          ? "chat-bubble shop-bubble"
+                          : "chat-bubble customer-bubble"
+                      }
+                    >
+                      <b>
+                        {m.sender_role === "admin"
+                          ? "Treats By Fiddy"
+                          : "You"}
+                      </b>
+                      <p>{m.message}</p>
+                      <small>
+                        {new Date(m.created_at).toLocaleString()}
+                      </small>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form className="chat-compose" onSubmit={sendChatMessage}>
+                <input
+                  value={chatText}
+                  onChange={e => setChatText(e.target.value)}
+                  placeholder="Type your message..."
+                  aria-label="Your message"
+                  disabled={isAdmin && !activeConversation}
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    chatBusy ||
+                    !chatText.trim() ||
+                    (isAdmin && !activeConversation)
+                  }
+                >
+                  {chatBusy ? "..." : "Send"}
+                </button>
+              </form>
+
+              {chatMessage && (
+                <p className="chat-error">{chatMessage}</p>
+              )}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }
